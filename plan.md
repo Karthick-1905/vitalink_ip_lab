@@ -15,7 +15,6 @@ The feature is implementable with the existing Node/Express/Mongoose backend and
 - Session security-version and revocation support.
 - Audit logging with PHI/credential minimization.
 - Flutter admin repositories, query keys, role editor, and an API error model that distinguishes `403`.
-
 This is not a small UI change. The current implementation has four structural issues that must be corrected together:
 
 1. `/api/admin/users` mixes administrator, Doctor, and Patient accounts, while Hospital Admins can currently invite or re-role administrator-class users.

@@ -15,11 +15,15 @@ class AppStrings {
   /// `/api/...`) to avoid mixed-content issues; other platforms default to
   /// the hosted backend.
   static String get apiBaseUrl {
-    if (_apiBaseUrlFromEnv.isNotEmpty) return _apiBaseUrlFromEnv;
-    // ignore: avoid_web_libraries_in_flutter — kIsWeb is from foundation.
-    return const bool.fromEnvironment('dart.library.html')
-        ? ''
-        : 'https://vitalink-uimf.onrender.com';
+    final String raw = _apiBaseUrlFromEnv.isNotEmpty
+        ? _apiBaseUrlFromEnv
+        : (const bool.fromEnvironment('dart.library.html')
+            ? ''
+            : 'https://vitalink-ip-lab-98286338620.europe-west1.run.app');
+    if (raw.endsWith('/')) {
+      return raw.substring(0, raw.length - 1);
+    }
+    return raw;
   }
 
   static const String apiPathPrefix = String.fromEnvironment(

@@ -1,4 +1,3 @@
-import 'package:frontend/core/config/app_properties.dart';
 import 'package:flutter/material.dart';
 import 'package:frontend/core/di/app_dependencies.dart';
 import 'package:frontend/core/network/api_client.dart';
@@ -6,7 +5,6 @@ import 'package:frontend/core/widgets/admin/admin_access_gate.dart';
 import 'package:frontend/core/widgets/admin/admin_access_scope.dart';
 import 'package:frontend/features/admin/admin_capabilities.dart';
 import 'package:frontend/features/admin/admin_console_components.dart';
-import 'package:frontend/features/admin/admin_step_up_dialog.dart';
 import 'package:frontend/features/admin/data/admin_repository.dart';
 import 'package:frontend/features/admin/models/admin_access_model.dart';
 import 'package:frontend/features/admin/models/admin_policy_ui_models.dart';
@@ -32,7 +30,6 @@ class _AccessControlPageState extends State<AccessControlPage> {
   bool _isLoading = false;
   bool _hasLoaded = false;
   AdminRole? _busyRole;
-  AdminRole _selectedRole = AdminRole.hospitalAdmin;
 
   Future<void> _load({bool preserveDrafts = true}) async {
     if (_isLoading) return;
@@ -48,17 +45,13 @@ class _AccessControlPageState extends State<AccessControlPage> {
             final history = await _repository.getRolePolicyHistory(policy.role);
             return MapEntry(policy.role, history);
           } catch (_) {
-            return MapEntry(
-              policy.role,
-              const <AdminRolePolicyRevisionModel>[],
-            );
+            return MapEntry(policy.role, const <AdminRolePolicyRevisionModel>[]);
           }
         }),
       );
-      final histories =
-          Map<AdminRole, List<AdminRolePolicyRevisionModel>>.fromEntries(
-            historyEntries,
-          );
+      final histories = Map<AdminRole, List<AdminRolePolicyRevisionModel>>.fromEntries(
+        historyEntries,
+      );
       if (!mounted) return;
       setState(() {
         _policies = policies;
@@ -84,9 +77,7 @@ class _AccessControlPageState extends State<AccessControlPage> {
             content: Text(
               error is ApiException
                   ? error.message
-                  : AppCopy.text(
-                      'text.could_not_refresh_access_policies_e263575a',
-                    ),
+                  : 'Could not refresh access policies.',
             ),
           ),
         );
@@ -98,14 +89,12 @@ class _AccessControlPageState extends State<AccessControlPage> {
 
   @override
   Widget build(BuildContext context) {
-    AppProperties.watch(context);
     return AdminAccessGate(
       anyCapabilities: const [AdminCapabilities.platformRolePolicyRead],
-      roles: const {AdminRole.appAdmin},
+      roles: const {AdminRole.appAdmin, AdminRole.auditor},
       scope: AdminScope.global,
-      deniedMessage: AppCopy.text(
-        'text.access_policies_are_only_available_to_system_adm_6066b938',
-      ),
+      deniedMessage:
+          'Access policies are available to Application Admins and configured System Auditors. Hospital Admins cannot view or change global role policy.',
       builder: (context) {
         if (!_hasLoaded && !_isLoading) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _load());
@@ -115,11 +104,20 @@ class _AccessControlPageState extends State<AccessControlPage> {
             access.role == AdminRole.appAdmin &&
             !access.readOnly &&
             access.can(AdminCapabilities.platformRolePolicyManage);
-        return adminPageScaffold(
-          context,
-          'Access Control',
-          _buildBody(canManage),
+        final content = AdminListShell(
+          title: 'Access Control',
+          subtitle:
+              'Review fixed administrator policy. Doctor and Patient clinical access is not editable here.',
+          actions: [
+            IconButton(
+              onPressed: _isLoading ? null : () => _load(),
+              tooltip: 'Refresh access policies',
+              icon: const Icon(Icons.refresh_rounded),
+            ),
+          ],
+          child: _buildBody(canManage),
         );
+        return adminPageScaffold(context, 'Access Control', content);
       },
     );
   }
@@ -133,103 +131,59 @@ class _AccessControlPageState extends State<AccessControlPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(AppCopy.text('text.could_not_load_access_policies_6f70d185')),
+            const Text('Could not load access policies.'),
             const SizedBox(height: 12),
             FilledButton.icon(
               onPressed: _load,
               icon: const Icon(Icons.refresh_rounded),
-              label: Text(AppCopy.text('text.try_again_213e90fa')),
+              label: const Text('Try again'),
             ),
           ],
         ),
       );
     }
 
-    final manageablePolicies =
-        _policies
-            .where(
-              (policy) =>
-                  policy.role == AdminRole.hospitalAdmin ||
-                  policy.role == AdminRole.auditor,
-            )
-            .toList()
-          ..sort((a, b) => a.role.index.compareTo(b.role.index));
-
-    if (manageablePolicies.isEmpty) {
-      return Center(
-        child: Text(
-          AppCopy.text('text.no_configurable_administrator_roles_found_c322bf'),
-        ),
-      );
-    }
-
-    final activeRole = manageablePolicies.any((p) => p.role == _selectedRole)
-        ? _selectedRole
-        : manageablePolicies.first.role;
-
-    final selectedPolicy = manageablePolicies.firstWhere(
-      (p) => p.role == activeRole,
-    );
-
+    final ordered = [..._policies]
+      ..sort((a, b) => a.role.index.compareTo(b.role.index));
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (manageablePolicies.length > 1) ...[
-            Center(
-              child: SegmentedButton<AdminRole>(
-                segments: [
-                  ButtonSegment<AdminRole>(
-                    value: AdminRole.hospitalAdmin,
-                    icon: Icon(Icons.local_hospital_outlined),
-                    label: Text(AppCopy.text('text.hospital_admin_72ccad88')),
-                  ),
-                  ButtonSegment<AdminRole>(
-                    value: AdminRole.auditor,
-                    icon: Icon(Icons.visibility_outlined),
-                    label: Text(AppCopy.text('text.system_auditor_e77b9212')),
-                  ),
-                ],
-                selected: {activeRole},
-                onSelectionChanged: (selected) {
-                  if (selected.isNotEmpty) {
-                    setState(() => _selectedRole = selected.first);
-                  }
-                },
-              ),
+          const _RoleHierarchyCard(),
+          const SizedBox(height: 16),
+          if (!canManage) const _PolicyReadOnlyNotice(),
+          if (!canManage) const SizedBox(height: 16),
+          for (final policy in ordered) ...[
+            _PolicyCard(
+              policy: policy,
+              draft: _drafts[policy.role],
+              conflict: _serverConflicts[policy.role],
+              canEdit:
+                  canManage &&
+                  (policy.role == AdminRole.hospitalAdmin ||
+                      policy.role == AdminRole.auditor),
+              isBusy: _busyRole == policy.role,
+              revisions: _history[policy.role] ?? const [],
+              onCapabilityChanged: (capability, enabled) {
+                final current = Map<String, bool>.from(
+                  _drafts[policy.role] ?? policy.capabilities,
+                );
+                setState(() {
+                  current[capability] = enabled;
+                  _drafts[policy.role] = current;
+                });
+              },
+              onDiscardDraft: () => setState(() {
+                _drafts.remove(policy.role);
+                _serverConflicts.remove(policy.role);
+              }),
+              onPreview: () => _previewAndSave(policy),
+              onRestore: (revision) => _previewAndRestore(policy, revision),
             ),
             const SizedBox(height: 16),
           ],
-          if (!canManage) const _PolicyReadOnlyNotice(),
-          if (!canManage) const SizedBox(height: 16),
-          _PolicyCard(
-            policy: selectedPolicy,
-            draft: _drafts[selectedPolicy.role],
-            conflict: _serverConflicts[selectedPolicy.role],
-            canEdit:
-                canManage &&
-                (selectedPolicy.role == AdminRole.hospitalAdmin ||
-                    selectedPolicy.role == AdminRole.auditor),
-            isBusy: _busyRole == selectedPolicy.role,
-            revisions: _history[selectedPolicy.role] ?? const [],
-            onCapabilityChanged: (capability, enabled) {
-              final current = Map<String, bool>.from(
-                _drafts[selectedPolicy.role] ?? selectedPolicy.capabilities,
-              );
-              setState(() {
-                current[capability] = enabled;
-                _drafts[selectedPolicy.role] = current;
-              });
-            },
-            onDiscardDraft: () => setState(() {
-              _drafts.remove(selectedPolicy.role);
-              _serverConflicts.remove(selectedPolicy.role);
-            }),
-            onPreview: () => _previewAndSave(selectedPolicy),
-            onRestore: (revision) =>
-                _previewAndRestore(selectedPolicy, revision),
-          ),
+          const _FixedClinicalRolesCard(),
           const SizedBox(height: 48),
         ],
       ),
@@ -248,26 +202,17 @@ class _AccessControlPageState extends State<AccessControlPage> {
       );
       if (!mounted) return;
       final reason = await _showPreviewDialog(
-        title: AppCopy.text(
-          'text.review_value1_changes_495b5b12',
-          arguments: {'value1': (policy.label).toString()},
-        ),
+        title: 'Review ${policy.label} changes',
         preview: preview,
-        confirmLabel: AppCopy.text('text.apply_policy_b9bc679b'),
+        confirmLabel: 'Apply policy',
       );
       if (reason == null || !mounted) return;
-      final stepUp = await requestAdminStepUp(
-        context,
-        action: 'access policy update',
-      );
-      if (stepUp == null || !mounted) return;
       try {
         await _repository.updateRolePolicyV2(
           role: policy.role,
           capabilities: draft,
           expectedVersion: policy.policyVersion,
           changeReason: reason,
-          stepUp: stepUp,
         );
         if (!mounted) return;
         setState(() {
@@ -281,11 +226,7 @@ class _AccessControlPageState extends State<AccessControlPage> {
         await _load(preserveDrafts: true);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                AppCopy.text('text.access_policy_updated_16d765d6'),
-              ),
-            ),
+            const SnackBar(content: Text('Access policy updated.')),
           );
         }
       } catch (error) {
@@ -321,29 +262,18 @@ class _AccessControlPageState extends State<AccessControlPage> {
       );
       if (!mounted) return;
       final reason = await _showPreviewDialog(
-        title: AppCopy.text(
-          'text.restore_value1_to_version_value2_213b2944',
-          arguments: {
-            'value1': (policy.label).toString(),
-            'value2': (revision.newPolicyVersion).toString(),
-          },
-        ),
+        title:
+            'Restore ${policy.label} to version ${revision.newPolicyVersion}?',
         preview: preview,
-        confirmLabel: AppCopy.text('text.restore_as_new_version_4ff39605'),
+        confirmLabel: 'Restore as new version',
       );
       if (reason == null || !mounted) return;
-      final stepUp = await requestAdminStepUp(
-        context,
-        action: 'access policy restore',
-      );
-      if (stepUp == null || !mounted) return;
       try {
         await _repository.restoreRolePolicy(
           role: policy.role,
           revisionId: revision.id,
           expectedVersion: policy.policyVersion,
           changeReason: reason,
-          stepUp: stepUp,
         );
         if (!mounted) return;
         await AdminAccessScope.of(
@@ -353,12 +283,8 @@ class _AccessControlPageState extends State<AccessControlPage> {
         await _load(preserveDrafts: true);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                AppCopy.text(
-                  'text.policy_restored_as_a_new_policy_version_54cc29d4',
-                ),
-              ),
+            const SnackBar(
+              content: Text('Policy restored as a new policy version.'),
             ),
           );
         }
@@ -403,22 +329,17 @@ class _AccessControlPageState extends State<AccessControlPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    AppCopy.text(
-                      'text.value1_active_administrator_account_s_will_use_t_3b0fe988',
-                      arguments: {
-                        'value1': (preview.affectedActiveAccounts).toString(),
-                      },
-                    ),
+                    '${preview.affectedActiveAccounts} active administrator account(s) will use this policy.',
                   ),
                   const SizedBox(height: 16),
                   _PreviewChanges(
-                    label: AppCopy.text('text.added_b35c3185'),
+                    label: 'Added',
                     capabilities: preview.added,
                     icon: Icons.add_circle_outline,
                   ),
                   const SizedBox(height: 12),
                   _PreviewChanges(
-                    label: AppCopy.text('text.removed_70a26e7b'),
+                    label: 'Removed',
                     capabilities: preview.removed,
                     icon: Icons.remove_circle_outline,
                   ),
@@ -441,13 +362,10 @@ class _AccessControlPageState extends State<AccessControlPage> {
                   TextFormField(
                     key: const Key('policy-change-reason'),
                     controller: reasonController,
-                    decoration: InputDecoration(
-                      labelText: AppCopy.text(
-                        'text.reason_for_this_change_58d3beea',
-                      ),
-                      helperText: AppCopy.text(
-                        'text.the_reason_is_stored_in_permanent_policy_history_fbe1e728',
-                      ),
+                    decoration: const InputDecoration(
+                      labelText: 'Reason for this change',
+                      helperText:
+                          'The reason is stored in permanent policy history.',
                     ),
                     minLines: 2,
                     maxLines: 4,
@@ -465,7 +383,7 @@ class _AccessControlPageState extends State<AccessControlPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: Text(AppCopy.text('text.cancel_35afca3b')),
+            child: const Text('Cancel'),
           ),
           FilledButton(
             key: const Key('confirm-policy-change'),
@@ -558,7 +476,6 @@ class _PolicyCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    AppProperties.watch(context);
     final theme = Theme.of(context);
     final values = draft ?? policy.capabilities;
     final hasDraft = draft != null && !_mapsEqual(draft!, policy.capabilities);
@@ -605,14 +522,7 @@ class _PolicyCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Chip(
-                  label: Text(
-                    AppCopy.text(
-                      'text.version_value1_d9b2c281',
-                      arguments: {'value1': (policy.policyVersion).toString()},
-                    ),
-                  ),
-                ),
+                Chip(label: Text('Version ${policy.policyVersion}')),
               ],
             ),
             const SizedBox(height: 12),
@@ -620,33 +530,14 @@ class _PolicyCard extends StatelessWidget {
               spacing: 12,
               runSpacing: 8,
               children: [
-                Text(
-                  AppCopy.text(
-                    'text.value1_active_account_s_133c9d0a',
-                    arguments: {
-                      'value1': (policy.activeAccountCount).toString(),
-                    },
-                  ),
-                ),
+                Text('${policy.activeAccountCount} active account(s)'),
                 Text(
                   policy.updatedAt == null
-                      ? AppCopy.text('text.last_change_unavailable_397c6ee1')
-                      : AppCopy.text(
-                          'text.changed_value1_c9c687c5',
-                          arguments: {
-                            'value1': (_formatDate(
-                              policy.updatedAt!,
-                            )).toString(),
-                          },
-                        ),
+                      ? 'Last change unavailable'
+                      : 'Changed ${_formatDate(policy.updatedAt!)}',
                 ),
                 if (policy.changeReason != null)
-                  Text(
-                    AppCopy.text(
-                      'text.reason_value1_f38c1387',
-                      arguments: {'value1': (policy.changeReason).toString()},
-                    ),
-                  ),
+                  Text('Reason: ${policy.changeReason}'),
               ],
             ),
             if (conflict != null) ...[
@@ -665,12 +556,7 @@ class _PolicyCard extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          AppCopy.text(
-                            'text.server_version_value1_is_newer_your_local_draft__7add2b7f',
-                            arguments: {
-                              'value1': (conflict!.policyVersion).toString(),
-                            },
-                          ),
+                          'Server version ${conflict!.policyVersion} is newer. Your local draft is still shown; compare it before previewing again.',
                           style: TextStyle(
                             color: theme.colorScheme.onErrorContainer,
                           ),
@@ -715,11 +601,11 @@ class _PolicyCard extends StatelessWidget {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.preview_outlined),
-                    label: Text(AppCopy.text('text.preview_changes_964c14fa')),
+                    label: const Text('Preview changes'),
                   ),
                   TextButton(
                     onPressed: isBusy ? null : onDiscardDraft,
-                    child: Text(AppCopy.text('text.discard_draft_8789fd5e')),
+                    child: const Text('Discard draft'),
                   ),
                 ],
               ),
@@ -728,40 +614,18 @@ class _PolicyCard extends StatelessWidget {
               const Divider(height: 28),
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
-                title: Text(AppCopy.text('text.policy_history_4bfeb417')),
-                subtitle: Text(
-                  AppCopy.text(
-                    'text.value1_recorded_change_s_3285c95b',
-                    arguments: {'value1': (revisions.length).toString()},
-                  ),
-                ),
+                title: const Text('Policy history'),
+                subtitle: Text('${revisions.length} recorded change(s)'),
                 children: [
                   for (final revision in revisions)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.history_rounded),
                       title: Text(
-                        AppCopy.text(
-                          'text.version_value1_value2_886b0694',
-                          arguments: {
-                            'value1': (revision.newPolicyVersion).toString(),
-                            'value2': (revision.changeReason).toString(),
-                          },
-                        ),
+                        'Version ${revision.newPolicyVersion}: ${revision.changeReason}',
                       ),
                       subtitle: Text(
-                        AppCopy.text(
-                          'text.value1_active_account_s_affected_value2_2a1f78b5',
-                          arguments: {
-                            'value1': (revision.affectedActiveAccountCount)
-                                .toString(),
-                            'value2':
-                                (revision.createdAt == null
-                                        ? ''
-                                        : ' • ${_formatDate(revision.createdAt!)}')
-                                    .toString(),
-                          },
-                        ),
+                        '${revision.affectedActiveAccountCount} active account(s) affected${revision.createdAt == null ? '' : ' • ${_formatDate(revision.createdAt!)}'}',
                       ),
                       trailing:
                           canEdit &&
@@ -770,7 +634,7 @@ class _PolicyCard extends StatelessWidget {
                               onPressed: isBusy
                                   ? null
                                   : () => onRestore(revision),
-                              child: Text(AppCopy.text('text.restore_ff87f71')),
+                              child: const Text('Restore'),
                             )
                           : null,
                     ),
@@ -799,19 +663,12 @@ class _CapabilityRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    AppProperties.watch(context);
     final info = adminCapabilityInfo[capability];
     final title = info?.label ?? capability;
     final description = info?.description ?? capability;
     if (editable) {
       return Semantics(
-        label: AppCopy.text(
-          'text.value1_permission_value2_b0226bc1',
-          arguments: {
-            'value1': (title).toString(),
-            'value2': (enabled ? 'Enabled' : 'Disabled').toString(),
-          },
-        ),
+        label: '$title permission. ${enabled ? 'Enabled' : 'Disabled'}',
         child: SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(title),
@@ -828,11 +685,7 @@ class _CapabilityRow extends StatelessWidget {
       ),
       title: Text(title),
       subtitle: Text(description),
-      trailing: Text(
-        enabled
-            ? AppCopy.text('text.included_b8adfdd9')
-            : AppCopy.text('text.not_included_34c9f84e'),
-      ),
+      trailing: Text(enabled ? 'Included' : 'Not included'),
     );
   }
 }
@@ -850,14 +703,13 @@ class _PreviewChanges extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    AppProperties.watch(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label, style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: 4),
         if (capabilities.isEmpty)
-          Text(AppCopy.text('text.none_304ff7fb'))
+          const Text('None')
         else
           for (final capability in capabilities)
             ListTile(
@@ -871,16 +723,84 @@ class _PreviewChanges extends StatelessWidget {
   }
 }
 
+class _RoleHierarchyCard extends StatelessWidget {
+  const _RoleHierarchyCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Fixed administrator hierarchy',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 12),
+            const Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                _HierarchyRole(
+                  icon: Icons.shield_outlined,
+                  title: 'Application Admin',
+                  subtitle: 'Global platform authority; policy is locked',
+                ),
+                _HierarchyRole(
+                  icon: Icons.local_hospital_outlined,
+                  title: 'Hospital Admin',
+                  subtitle: 'One-hospital operational authority',
+                ),
+                _HierarchyRole(
+                  icon: Icons.visibility_outlined,
+                  title: 'System Auditor',
+                  subtitle: 'Global and always read-only',
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HierarchyRole extends StatelessWidget {
+  const _HierarchyRole({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 240,
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(icon),
+        title: Text(title),
+        subtitle: Text(subtitle),
+      ),
+    );
+  }
+}
+
 class _PolicyReadOnlyNotice extends StatelessWidget {
   const _PolicyReadOnlyNotice();
 
   @override
   Widget build(BuildContext context) {
-    AppProperties.watch(context);
     return Material(
       color: Theme.of(context).colorScheme.secondaryContainer,
       borderRadius: BorderRadius.circular(12),
-      child: Padding(
+      child: const Padding(
         padding: EdgeInsets.all(14),
         child: Row(
           children: [
@@ -888,10 +808,47 @@ class _PolicyReadOnlyNotice extends StatelessWidget {
             SizedBox(width: 10),
             Expanded(
               child: Text(
-                AppCopy.text(
-                  'text.read_only_policy_review_system_auditors_can_insp_90499975',
-                ),
+                'Read-only policy review. System Auditors can inspect policy and history but cannot edit, preview, save, or restore.',
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FixedClinicalRolesCard extends StatelessWidget {
+  const _FixedClinicalRolesCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Fixed clinical roles',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Doctor and Patient authorization is fixed by clinical relationships and ownership rules. It is intentionally not editable in administrator RBAC.',
+            ),
+            const SizedBox(height: 8),
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.medical_services_outlined),
+              title: Text('Doctor'),
+              subtitle: Text('Fixed clinical permissions'),
+            ),
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.person_outline),
+              title: Text('Patient'),
+              subtitle: Text('Fixed self-service permissions'),
             ),
           ],
         ),
